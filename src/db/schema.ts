@@ -107,8 +107,18 @@ export const digitalCortes = pgTable('digital_cortes', {
   snapshot: jsonb('snapshot').$type<Array<{ organismoId:number; nombre:string; niveles:Record<string,number>; dimensionA:number; dimensionB:number; total:number }>>().notNull(),
   variablesActivas: jsonb('variables_activas').$type<string[]>().notNull(),
   maximoActivo: integer('maximo_activo').notNull(),
+  pesosVariables: jsonb('pesos_variables').$type<Record<string,number>>().notNull(),
+  metodologiaCodigo: varchar('metodologia_codigo', { length: 20 }).notNull(),
   cerradoPor: text('cerrado_por').notNull(),
   cerradoAt: timestamp('cerrado_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const digitalMetodologiaHistorial = pgTable('digital_metodologia_historial', {
+  id: serial('id').primaryKey(),
+  codigo: varchar('codigo', { length: 20 }).notNull().unique(),
+  fecha: timestamp('fecha', { withTimezone: true }).defaultNow().notNull(),
+  usuario: text('usuario').notNull(),
+  detalle: jsonb('detalle').$type<Record<string,unknown>>().notNull(),
 });
 
 export const digitalVariableEstados = pgTable('digital_variable_estados', {

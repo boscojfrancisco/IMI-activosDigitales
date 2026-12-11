@@ -12,7 +12,7 @@ export function isNewerObservation(candidate: DatedObservation, previous?: Dated
 }
 
 export const initialVariableStatus = (id: string): VariableStatus =>
-  ['B4', 'B5', 'B6'].includes(id) ? 'en_relevamiento' : 'activa';
+  ['A6', 'B4', 'B5', 'B6'].includes(id) ? 'en_relevamiento' : 'activa';
 
 export function scoreLevels(
   levels: Record<string, number>,

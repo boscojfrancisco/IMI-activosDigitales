@@ -5,11 +5,13 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 
 import { db, client as businessClient, identityClient } from './src/db/index.ts';
-import { organismos, indicadoresHistory, digitalObservaciones, digitalCortes, digitalTramites, digitalVisitas, digitalMigrations, digitalVerificaciones, digitalVariableEstados, digitalVariableEstadoHistorial } from './src/db/schema.ts';
+import { organismos, indicadoresHistory, digitalObservaciones, digitalCortes, digitalTramites, digitalVisitas, digitalMigrations, digitalVerificaciones, digitalVariableEstados, digitalVariableEstadoHistorial, digitalMetodologiaHistorial } from './src/db/schema.ts';
 import { eq, desc, sql } from 'drizzle-orm';
 import { requireAuth, checkRole, requireGlobalAdmin, AuthRequest } from './src/middleware/auth.ts';
 import { pilotLogin, initializePilot, pilotCreateUser, pilotUpdateProfile, pilotSetAccess, pilotListUsers, pilotChangePassword, pilotIssueRecovery, pilotConsumeRecovery, pilotFindGlobal, pilotGlobalLogin, pilotPersistentLimit, pilotBootstrapStart } from './src/pilot-identity.ts';
 import catalog from './src/data/digital-index-catalog.json' assert { type: 'json' };
+const verificationCatalog = catalog.filter(variable => variable.id !== 'A6');
+const methodologyCode = 'DT-07';
 import { isNewerObservation, scoreLevels, type VariableStatus } from './src/lib/digital-score.ts';
 
 const app = express();
@@ -107,6 +109,11 @@ app.get('/api/organismos', async (req, res) => {
 
 // Índice de madurez digital provincial (observaciones append-only y cortes inmutables).
 app.get('/api/digital-index/catalog', (_req, res) => res.json(catalog));
+
+app.get('/api/digital-index/methodology-history', requireAuth, checkRole(['admin']), async (_req, res) => {
+  try { res.json(await db.select().from(digitalMetodologiaHistorial).orderBy(desc(digitalMetodologiaHistorial.fecha))); }
+  catch { res.status(500).json({ error: 'No se pudo cargar el historial de metodología.' }); }
+});
 
 app.get('/api/digital-index/variable-status', async (_req, res) => {
   try {
@@ -332,7 +339,7 @@ app.get('/api/digital-index/verifications', requireAuth, checkRole(['admin', 'ed
 app.post('/api/digital-index/organismos/:id/verification', requireAuth, checkRole(['admin', 'editor']), async (req: AuthRequest, res) => {
   const organismoId = Number(req.params.id);
   const { variableId, estado } = req.body || {};
-  if (!catalog.some((item:any) => item.id === variableId) || !['confirmado', 'sin_evidencia'].includes(estado)) return res.status(400).json({error:'Verificación inválida.'});
+  if (!verificationCatalog.some((item:any) => item.id === variableId) || !['confirmado', 'sin_evidencia'].includes(estado)) return res.status(400).json({error:'Verificación inválida.'});
   try {
     const [org] = await db.select().from(organismos).where(eq(organismos.id, organismoId)).limit(1);
     if (!org) return res.status(404).json({error:'Organismo no encontrado.'});
@@ -366,8 +373,8 @@ app.post('/api/digital-index/organismos/:id/verification/close', requireAuth, ch
   const organismoId = Number(req.params.id);
   try {
     const [record] = await db.select().from(digitalVerificaciones).where(eq(digitalVerificaciones.organismoId, organismoId)).limit(1);
-    const allReviewed = catalog.every((item:any) => ['confirmado','sin_evidencia'].includes(record?.variables?.[item.id]?.estado));
-    if (!allReviewed) return res.status(409).json({error:'Completá la verificación de las 11 variables antes de cerrar.'});
+    const allReviewed = verificationCatalog.every((item:any) => ['confirmado','sin_evidencia'].includes(record?.variables?.[item.id]?.estado));
+    if (!allReviewed) return res.status(409).json({error:`Completá la verificación de las ${verificationCatalog.length} variables migradas antes de cerrar.`});
     const [closed] = await db.insert(digitalVerificaciones).values({organismoId,variables:record!.variables,cerradoPor:req.user?.username || 'Usuario',cerradoAt:new Date()}).onConflictDoUpdate({target:digitalVerificaciones.organismoId,set:{cerradoPor:req.user?.username || 'Usuario',cerradoAt:new Date()}}).returning();
     res.json(closed);
   } catch (error:any) { res.status(500).json({error:'No se pudo cerrar la verificación.'}); }
@@ -376,8 +383,8 @@ app.post('/api/digital-index/organismos/:id/verification/close', requireAuth, ch
 app.delete('/api/digital-index/provisional-observations', requireAuth, checkRole(['admin']), async (_req, res) => {
   try {
     const [orgs, records] = await Promise.all([db.select({id:organismos.id}).from(organismos),db.select().from(digitalVerificaciones)]);
-    const ready = orgs.length > 0 && records.length === orgs.length && records.every(record => Boolean(record.cerradoAt) && catalog.every((item:any)=>['confirmado','sin_evidencia'].includes(record.variables?.[item.id]?.estado)));
-    if (!ready) return res.status(409).json({error:'La limpieza requiere cerrar la verificación de todos los organismos y sus 11 variables.'});
+    const ready = orgs.length > 0 && records.length === orgs.length && records.every(record => Boolean(record.cerradoAt) && verificationCatalog.every((item:any)=>['confirmado','sin_evidencia'].includes(record.variables?.[item.id]?.estado)));
+    if (!ready) return res.status(409).json({error:`La limpieza requiere cerrar la verificación de todos los organismos y sus ${verificationCatalog.length} variables migradas.`});
     const deleted = await db.delete(digitalObservaciones).where(sql`${digitalObservaciones.notas} LIKE '%[base monitor anterior]%'`).returning({id:digitalObservaciones.id});
     res.json({deleted:deleted.length});
   } catch (error:any) { res.status(500).json({error:'No se pudieron retirar los registros provisorios.'}); }
@@ -389,9 +396,7 @@ app.post('/api/digital-index/observations', requireAuth, checkRole(['admin', 'ed
   if (!variable || !Number.isInteger(Number(organismoId)) || !Number.isInteger(nivel) || nivel < 0 || nivel > 3 || !['W', 'S', 'V'].includes(fuente) || !/^\d{4}-\d{2}-\d{2}$/.test(fechaObservacion || '')) {
     return res.status(400).json({ error: 'Datos inválidos. Revisá organismo, variable, nivel, fuente y fecha.' });
   }
-  if (variableId === 'B1' && nivel !== 0 && nivel !== 3) {
-    return res.status(400).json({ error: 'Expediente digital solo admite nivel 0 (sin sistema) o nivel 3 (en uso en todo el organismo).' });
-  }
+  if (variableId === 'A6' && fuente !== 'W') return res.status(400).json({ error: 'A6 requiere fuente W.' });
   if (variable.scale === 'binary' && nivel !== 0 && nivel !== 3) {
     return res.status(400).json({ error: 'La variable A5 solo admite los niveles 0 y 3.' });
   }
@@ -435,7 +440,7 @@ app.post('/api/digital-index/observations/import', requireAuth, checkRole(['admi
       const valid = variable && orgIds.has(Number(row.organismoId)) && Number.isInteger(level) && level >= 0 && level <= 3 &&
         ['W', 'S', 'V'].includes(row.fuente) && /^\d{4}-\d{2}-\d{2}$/.test(date || '') &&
         !(variable.scale === 'binary' && level !== 0 && level !== 3) &&
-        !(row.variableId === 'B1' && level !== 0 && level !== 3) &&
+        !(row.variableId === 'A6' && row.fuente !== 'W') &&
         !(row.variableId === 'A3' && level === 3);
       if (!valid) { invalid.push(`Fila ${index + 2}: datos inválidos o nivel no admitido.`); return null; }
       return { organismoId: Number(row.organismoId), variableId: row.variableId, nivel: level, fuente: row.fuente, fechaObservacion: date, evidencia: row.evidencia || null, notas: row.notas || null, usuario: req.user?.username || 'Usuario' };
@@ -524,6 +529,7 @@ app.post('/api/digital-index/cuts', requireAuth, checkRole(['admin', 'editor']),
       if (variables.some(variable => !statuses[variable.id])) throw new Error('Faltan estados de variables');
       const variablesActivas = variables.filter(variable => statuses[variable.id] === 'activa').map(variable => variable.id);
       const maximoActivo = variables.filter(variable => statuses[variable.id] === 'activa').reduce((sum, variable) => sum + variable.points, 0);
+      const pesosVariables = Object.fromEntries(variables.map(variable => [variable.id, variable.points]));
       const snapshot = allOrgs.map(org => {
         const latest: Record<string, typeof allObservations[number]> = {};
         for (const observation of allObservations.filter(item => item.organismoId === org.id && item.fechaObservacion <= fecha)) {
@@ -534,7 +540,7 @@ app.post('/api/digital-index/cuts', requireAuth, checkRole(['admin', 'editor']),
         const { dimensionA, dimensionB, total } = scoreLevels(levels, variables, statuses);
         return { organismoId: org.id, nombre: org.nombre, niveles: levels, dimensionA, dimensionB, total };
       });
-      return tx.insert(digitalCortes).values({ fecha, nombre: nombre.trim(), snapshot, variablesActivas, maximoActivo, cerradoPor: req.user?.username || 'Usuario' }).returning();
+      return tx.insert(digitalCortes).values({ fecha, nombre: nombre.trim(), snapshot, variablesActivas, maximoActivo, pesosVariables, metodologiaCodigo: methodologyCode, cerradoPor: req.user?.username || 'Usuario' }).returning();
     }, { isolationLevel: 'repeatable read' });
     res.status(201).json(cut);
   } catch (error: any) {
