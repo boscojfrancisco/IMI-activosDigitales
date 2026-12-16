@@ -12,36 +12,39 @@ test('DT-07 weights sum to 100 with dimensions 58 and 42', () => {
   assert.equal(catalog.filter(variable => variable.dimension === 'B').reduce((sum, variable) => sum + variable.points, 0), 42);
 });
 
-test('initial coverage excludes A6 and B4 to B6 and scales scores to 100', () => {
+test('initial coverage excludes non-scoring variables and those under review', () => {
   const levels = Object.fromEntries(catalog.map(variable => [variable.id, 3]));
   const result = scoreLevels(levels, catalog, initial);
-  assert.equal(result.maximoActivo, 84);
+  assert.equal(result.maximoActivo, 70);
   assert.equal(result.total, 100);
   assert.equal(result.dimensionA, 100);
   assert.equal(result.dimensionB, 100);
 });
 
-test('inactive observations do not affect scores, and all-active reproduces raw points', () => {
+test('B1, B4 and B6 never affect scores, even when active', () => {
   const levels = Object.fromEntries(catalog.map(variable => [variable.id, 0]));
   levels.A1 = 3;
   levels.A6 = 3;
   levels.B4 = 3;
-  assert.equal(scoreLevels(levels, catalog, initial).total, 20 / 84 * 100);
-  assert.equal(scoreLevels(levels, catalog, allActive).total, 30);
-  assert.equal(scoreLevels(levels, catalog, allActive).maximoActivo, 100);
+  levels.B1 = 3;
+  levels.B6 = 3;
+  assert.equal(scoreLevels(levels, catalog, initial).total, 20 / 70 * 100);
+  assert.equal(scoreLevels(levels, catalog, allActive).total, 24 / 77 * 100);
+  assert.equal(scoreLevels(levels, catalog, allActive).maximoActivo, 77);
 });
 
 test('missing observations count as level zero without rounding intermediate results', () => {
   const result = scoreLevels({ B2: 1 }, catalog, initial);
-  assert.equal(result.total, (6 / 3) / 84 * 100);
-  assert.equal(result.dimensionB, (6 / 3) / 30 * 100);
+  assert.equal(result.total, (6 / 3) / 70 * 100);
+  assert.equal(result.dimensionB, (6 / 3) / 16 * 100);
   assert.equal(result.dimensionA, 0);
 });
 
-test('B1 accepts intermediate scoring and A6 only contributes once active', () => {
+test('B1 remains observed without scoring and A6 contributes once active', () => {
   const levels = { B1: 2, A6: 3 };
-  assert.equal(scoreLevels(levels, catalog, initial).total, (14 * 2 / 3) / 84 * 100);
-  assert.equal(scoreLevels(levels, catalog, { ...initial, A6: 'activa' }).total, (14 * 2 / 3 + 4) / 88 * 100);
+  assert.equal(scoreLevels(levels, catalog, initial).total, 0);
+  assert.equal(scoreLevels(levels, catalog, { ...initial, A6: 'activa' }).total, 4 / 74 * 100);
+  assert.equal(catalog.find(variable => variable.id === 'B1')!.name, 'Trámite interno digital');
   assert.match(catalog.find(variable => variable.id === 'B3')!.levels['3'], /máxima autoridad/);
 });
 

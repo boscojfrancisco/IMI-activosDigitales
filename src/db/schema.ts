@@ -6,6 +6,7 @@ export const organismos = pgTable('organismos', {
   id: serial('id').primaryKey(),
   nombre: text('nombre').notNull(),
   tipo: text('tipo').notNull().default('Desconocido'),
+  activo: boolean('activo').notNull().default(true),
   
   // Website
   tieneWeb: boolean('tiene_web').default(false),

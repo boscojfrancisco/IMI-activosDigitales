@@ -6,13 +6,13 @@ import crypto from 'crypto';
 
 import { db, client as businessClient, identityClient } from './src/db/index.ts';
 import { organismos, indicadoresHistory, digitalObservaciones, digitalCortes, digitalTramites, digitalVisitas, digitalMigrations, digitalVerificaciones, digitalVariableEstados, digitalVariableEstadoHistorial, digitalMetodologiaHistorial } from './src/db/schema.ts';
-import { eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { requireAuth, checkRole, requireGlobalAdmin, AuthRequest } from './src/middleware/auth.ts';
 import { pilotLogin, initializePilot, pilotCreateUser, pilotUpdateProfile, pilotSetAccess, pilotListUsers, pilotChangePassword, pilotIssueRecovery, pilotConsumeRecovery, pilotFindGlobal, pilotGlobalLogin, pilotPersistentLimit, pilotBootstrapStart } from './src/pilot-identity.ts';
 import catalog from './src/data/digital-index-catalog.json' assert { type: 'json' };
 const verificationCatalog = catalog.filter(variable => variable.id !== 'A6');
-const methodologyCode = 'DT-07';
-import { isNewerObservation, scoreLevels, type VariableStatus } from './src/lib/digital-score.ts';
+const methodologyCode = 'DT-07-R1';
+import { countsForScore, isNewerObservation, scoreLevels, type VariableStatus } from './src/lib/digital-score.ts';
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -143,8 +143,8 @@ app.patch('/api/digital-index/variable-status/:id', requireAuth, checkRole(['adm
       const previous = currentRows.find(row => row.variableId === variableId);
       if (!previous) return null;
       if (previous.estado === estado) return previous;
-      if (previous.estado === 'activa' && estado === 'en_relevamiento' && currentRows.filter(row => row.estado === 'activa').length <= 1) {
-        throw new Error('Debe quedar al menos una variable activa.');
+      if (estado === 'en_relevamiento' && countsForScore(variableId, previous.estado) && currentRows.filter(row => countsForScore(row.variableId, row.estado as VariableStatus)).length <= 1) {
+        throw new Error('Debe quedar al menos una variable que puntúe.');
       }
       const usuario = req.user?.username || 'Usuario';
       const [updated] = await tx.update(digitalVariableEstados).set({ estado, updatedBy: usuario, updatedAt: new Date() }).where(eq(digitalVariableEstados.variableId, variableId)).returning();
@@ -154,7 +154,7 @@ app.patch('/api/digital-index/variable-status/:id', requireAuth, checkRole(['adm
     if (!result) return res.status(404).json({ error: 'Estado de variable no inicializado.' });
     res.json(result);
   } catch (error:any) {
-    if(error.message === 'Debe quedar al menos una variable activa.') return res.status(409).json({error:error.message});
+    if(error.message === 'Debe quedar al menos una variable que puntúe.') return res.status(409).json({error:error.message});
     res.status(500).json({ error: 'No se pudo actualizar el estado.' });
   }
 });
@@ -264,7 +264,7 @@ async function legacyCompletePlan(orgs:any[], observations:any[]) {
 app.get('/api/digital-index/legacy-baseline', requireAuth, checkRole(['admin', 'editor']), async (_req, res) => {
   try {
     const [allOrgs, priorMigrations, allObservations] = await Promise.all([
-      db.select().from(organismos), db.select().from(digitalMigrations), db.select().from(digitalObservaciones)
+      db.select().from(organismos).where(eq(organismos.activo, true)), db.select().from(digitalMigrations), db.select().from(digitalObservaciones)
     ]);
     const eligible = legacyBaselineCandidates(allOrgs).filter(candidate => !allObservations.some(row => row.organismoId === candidate.organismoId && row.variableId === candidate.variableId));
     const byVariable = Object.fromEntries(catalog.map((variable:any) => [variable.id, eligible.filter(row => row.variableId === variable.id).length]));
@@ -277,7 +277,7 @@ app.post('/api/digital-index/legacy-baseline', requireAuth, checkRole(['admin', 
     const result = await db.transaction(async tx => {
       const [prior] = await tx.select().from(digitalMigrations).where(eq(digitalMigrations.code, LEGACY_BASELINE_CODE)).limit(1);
       if (prior) throw new Error('La línea de base del monitor anterior ya fue migrada.');
-      const [allOrgs, allObservations] = await Promise.all([tx.select().from(organismos), tx.select().from(digitalObservaciones)]);
+      const [allOrgs, allObservations] = await Promise.all([tx.select().from(organismos).where(eq(organismos.activo, true)), tx.select().from(digitalObservaciones)]);
       const eligible = legacyBaselineCandidates(allOrgs).filter(candidate => !allObservations.some(row => row.organismoId === candidate.organismoId && row.variableId === candidate.variableId));
       const byVariable = Object.fromEntries(catalog.map((variable:any) => [variable.id, eligible.filter(row => row.variableId === variable.id).length]));
       if (eligible.length) await tx.insert(digitalObservaciones).values(eligible);
@@ -293,7 +293,7 @@ app.post('/api/digital-index/legacy-baseline', requireAuth, checkRole(['admin', 
 app.get('/api/digital-index/legacy-complete', requireAuth, checkRole(['admin', 'editor']), async (_req, res) => {
   try {
     const [allOrgs, allObservations, prior] = await Promise.all([
-      db.select().from(organismos), db.select().from(digitalObservaciones), db.select().from(digitalMigrations).where(eq(digitalMigrations.code, LEGACY_COMPLETE_CODE)).limit(1)
+      db.select().from(organismos).where(eq(organismos.activo, true)), db.select().from(digitalObservaciones), db.select().from(digitalMigrations).where(eq(digitalMigrations.code, LEGACY_COMPLETE_CODE)).limit(1)
     ]);
     const plan = await legacyCompletePlan(allOrgs, allObservations);
     const summary = Object.fromEntries(catalog.map((variable:any) => [variable.id, plan.insert.filter(row=>row.variableId===variable.id).length + plan.update.filter(item=>item.value.variableId===variable.id).length]));
@@ -306,7 +306,7 @@ app.post('/api/digital-index/legacy-complete', requireAuth, checkRole(['admin', 
     const result = await db.transaction(async tx => {
       const [prior] = await tx.select().from(digitalMigrations).where(eq(digitalMigrations.code, LEGACY_COMPLETE_CODE)).limit(1);
       if (prior) throw new Error('La migración integral ya fue aplicada.');
-      const [allOrgs, allObservations] = await Promise.all([tx.select().from(organismos),tx.select().from(digitalObservaciones)]);
+      const [allOrgs, allObservations] = await Promise.all([tx.select().from(organismos).where(eq(organismos.activo, true)),tx.select().from(digitalObservaciones)]);
       const plan = await legacyCompletePlan(allOrgs,allObservations);
       if (plan.insert.length) await tx.insert(digitalObservaciones).values(plan.insert);
       for (const item of plan.update) await tx.update(digitalObservaciones).set(item.value).where(eq(digitalObservaciones.id,item.id));
@@ -330,9 +330,12 @@ app.get('/api/digital-index/observations', async (_req, res) => {
 app.get('/api/digital-index/verifications', requireAuth, checkRole(['admin', 'editor']), async (_req, res) => {
   try {
     const rows = await db.select().from(digitalVerificaciones);
-    const organizations = await db.select({ id: organismos.id }).from(organismos);
-    const complete = organizations.length > 0 && rows.filter(row => row.cerradoAt).length === organizations.length;
-    res.json({ rows, total: organizations.length, closed: rows.filter(row => row.cerradoAt).length, cleanupReady: complete });
+    const organizations = await db.select({ id: organismos.id }).from(organismos).where(eq(organismos.activo, true));
+    const activeIds = new Set(organizations.map(org => org.id));
+    const activeRows = rows.filter(row => activeIds.has(row.organismoId));
+    const closed = activeRows.filter(row => row.cerradoAt).length;
+    const complete = organizations.length > 0 && closed === organizations.length;
+    res.json({ rows: activeRows, total: organizations.length, closed, cleanupReady: complete });
   } catch (error:any) { res.status(500).json({error:'No se pudieron cargar las verificaciones.'}); }
 });
 
@@ -342,7 +345,7 @@ app.post('/api/digital-index/organismos/:id/verification', requireAuth, checkRol
   if (!verificationCatalog.some((item:any) => item.id === variableId) || !['confirmado', 'sin_evidencia'].includes(estado)) return res.status(400).json({error:'Verificación inválida.'});
   try {
     const [org] = await db.select().from(organismos).where(eq(organismos.id, organismoId)).limit(1);
-    if (!org) return res.status(404).json({error:'Organismo no encontrado.'});
+    if (!org || !org.activo) return res.status(404).json({error:'Organismo no encontrado.'});
     const observations = await db.select().from(digitalObservaciones).where(eq(digitalObservaciones.organismoId, organismoId));
     const latest = observations.filter(row => row.variableId === variableId).sort((a,b)=>
       b.fechaObservacion.localeCompare(a.fechaObservacion) ||
@@ -372,6 +375,8 @@ app.post('/api/digital-index/organismos/:id/verification', requireAuth, checkRol
 app.post('/api/digital-index/organismos/:id/verification/close', requireAuth, checkRole(['admin', 'editor']), async (req: AuthRequest, res) => {
   const organismoId = Number(req.params.id);
   try {
+    const [org] = await db.select({ id: organismos.id }).from(organismos).where(and(eq(organismos.id, organismoId), eq(organismos.activo, true))).limit(1);
+    if (!org) return res.status(404).json({error:'Organismo no encontrado.'});
     const [record] = await db.select().from(digitalVerificaciones).where(eq(digitalVerificaciones.organismoId, organismoId)).limit(1);
     const allReviewed = verificationCatalog.every((item:any) => ['confirmado','sin_evidencia'].includes(record?.variables?.[item.id]?.estado));
     if (!allReviewed) return res.status(409).json({error:`Completá la verificación de las ${verificationCatalog.length} variables migradas antes de cerrar.`});
@@ -382,10 +387,12 @@ app.post('/api/digital-index/organismos/:id/verification/close', requireAuth, ch
 
 app.delete('/api/digital-index/provisional-observations', requireAuth, checkRole(['admin']), async (_req, res) => {
   try {
-    const [orgs, records] = await Promise.all([db.select({id:organismos.id}).from(organismos),db.select().from(digitalVerificaciones)]);
-    const ready = orgs.length > 0 && records.length === orgs.length && records.every(record => Boolean(record.cerradoAt) && verificationCatalog.every((item:any)=>['confirmado','sin_evidencia'].includes(record.variables?.[item.id]?.estado)));
+    const [orgs, records] = await Promise.all([db.select({id:organismos.id}).from(organismos).where(eq(organismos.activo, true)),db.select().from(digitalVerificaciones)]);
+    const activeIds = new Set(orgs.map(org => org.id));
+    const activeRecords = records.filter(record => activeIds.has(record.organismoId));
+    const ready = orgs.length > 0 && activeRecords.length === orgs.length && activeRecords.every(record => Boolean(record.cerradoAt) && verificationCatalog.every((item:any)=>['confirmado','sin_evidencia'].includes(record.variables?.[item.id]?.estado)));
     if (!ready) return res.status(409).json({error:`La limpieza requiere cerrar la verificación de todos los organismos y sus ${verificationCatalog.length} variables migradas.`});
-    const deleted = await db.delete(digitalObservaciones).where(sql`${digitalObservaciones.notas} LIKE '%[base monitor anterior]%'`).returning({id:digitalObservaciones.id});
+    const deleted = await db.delete(digitalObservaciones).where(and(sql`${digitalObservaciones.notas} LIKE '%[base monitor anterior]%'`, inArray(digitalObservaciones.organismoId, orgs.map(org => org.id)))).returning({id:digitalObservaciones.id});
     res.json({deleted:deleted.length});
   } catch (error:any) { res.status(500).json({error:'No se pudieron retirar los registros provisorios.'}); }
 });
@@ -404,6 +411,8 @@ app.post('/api/digital-index/observations', requireAuth, checkRole(['admin', 'ed
     return res.status(400).json({ error: 'El criterio del nivel 3 de A3 está pendiente de definición.' });
   }
   try {
+    const [org] = await db.select({ id: organismos.id }).from(organismos).where(and(eq(organismos.id, Number(organismoId)), eq(organismos.activo, true))).limit(1);
+    if (!org) return res.status(404).json({ error: 'Organismo fuera del padrón vigente.' });
     const row = await db.transaction(async tx => {
       const [inserted] = await tx.insert(digitalObservaciones).values({
         organismoId: Number(organismoId), variableId, nivel, fuente, fechaObservacion,
@@ -429,7 +438,7 @@ app.post('/api/digital-index/observations/import', requireAuth, checkRole(['admi
     return res.status(400).json({ error: 'El archivo debe incluir entre 1 y 1000 observaciones.' });
   }
   try {
-    const allOrgs = await db.select({ id: organismos.id }).from(organismos);
+    const allOrgs = await db.select({ id: organismos.id }).from(organismos).where(eq(organismos.activo, true));
     const orgIds = new Set(allOrgs.map(org => org.id));
     const invalid: string[] = [];
     const values = rows.map((row: any, index: number) => {
@@ -520,15 +529,16 @@ app.post('/api/digital-index/cuts', requireAuth, checkRole(['admin', 'editor']),
     }
     const [cut] = await db.transaction(async tx => {
       const [allOrgs, allObservations, statusRows] = await Promise.all([
-        tx.select().from(organismos),
+        tx.select().from(organismos).where(eq(organismos.activo, true)),
         tx.select().from(digitalObservaciones),
         tx.select().from(digitalVariableEstados)
       ]);
       const variables = catalog as Array<{id:string;points:number;dimension:string;scale:string}>;
       const statuses = Object.fromEntries(statusRows.map(row => [row.variableId, row.estado])) as Record<string, VariableStatus>;
       if (variables.some(variable => !statuses[variable.id])) throw new Error('Faltan estados de variables');
-      const variablesActivas = variables.filter(variable => statuses[variable.id] === 'activa').map(variable => variable.id);
-      const maximoActivo = variables.filter(variable => statuses[variable.id] === 'activa').reduce((sum, variable) => sum + variable.points, 0);
+      const scoringVariables = variables.filter(variable => countsForScore(variable.id, statuses[variable.id]));
+      const variablesActivas = scoringVariables.map(variable => variable.id);
+      const maximoActivo = scoringVariables.reduce((sum, variable) => sum + variable.points, 0);
       const pesosVariables = Object.fromEntries(variables.map(variable => [variable.id, variable.points]));
       const snapshot = allOrgs.map(org => {
         const latest: Record<string, typeof allObservations[number]> = {};

@@ -2,6 +2,7 @@ export interface Organismo {
   id: number;
   nombre: string;
   tipo: string;
+  activo?: boolean;
   tieneWeb: boolean;
   enlaceWeb: string;
   enlaceWebGov: string;

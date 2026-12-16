@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Loader2, History, ArrowRight, User, Check, X, RefreshCw, Search } from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import catalog from '../data/digital-index-catalog.json';
+import OrganismEvolutionPanel from './OrganismEvolutionPanel';
+import type { VariableStatus } from '../lib/digital-score';
 
 interface HistoryItem {
   id: number;
@@ -25,15 +27,17 @@ export default function GeneralHistory({ token }: GeneralHistoryProps) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [digitalObservations, setDigitalObservations] = useState<DigitalObservation[]>([]);
   const [organismNames, setOrganismNames] = useState<Record<number,string>>({});
+  const [organismActive, setOrganismActive] = useState<Record<number,boolean>>({});
+  const [variableStatuses, setVariableStatuses] = useState<Record<string, VariableStatus> | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
   const fetchHistory = async () => {
     try {
       const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
-      const [res, observationsRes, organismsRes] = await Promise.all([fetch(apiUrl('/api/history'), {
+      const [res, observationsRes, organismsRes, statusesRes] = await Promise.all([fetch(apiUrl('/api/history'), {
         headers
-      }), fetch(apiUrl('/api/digital-index/observations')), fetch(apiUrl('/api/organismos'))]);
+      }), fetch(apiUrl('/api/digital-index/observations')), fetch(apiUrl('/api/organismos')), fetch(apiUrl('/api/digital-index/variable-status'))]);
       if (res.ok) {
         const data = await res.json();
         setHistory(data);
@@ -42,6 +46,11 @@ export default function GeneralHistory({ token }: GeneralHistoryProps) {
       if (organismsRes.ok) {
         const rows = await organismsRes.json();
         setOrganismNames(Object.fromEntries(rows.map((org:any) => [org.id, org.nombre])));
+        setOrganismActive(Object.fromEntries(rows.map((org:any) => [org.id, org.activo !== false])));
+      }
+      if (statusesRes.ok) {
+        const rows: Array<{variableId:string;estado:VariableStatus}> = await statusesRes.json();
+        setVariableStatuses(Object.fromEntries(rows.map(row => [row.variableId, row.estado])));
       }
     } catch (e) {
       console.error('Error fetching general history:', e);
@@ -52,7 +61,7 @@ export default function GeneralHistory({ token }: GeneralHistoryProps) {
 
   useEffect(() => {
     fetchHistory();
-  }, []);
+  }, [token]);
 
   // Normaliza valores a "Si" o "No" o mantiene texto descriptivo
   const normalize = (v: any): string => {
@@ -244,6 +253,8 @@ export default function GeneralHistory({ token }: GeneralHistoryProps) {
         </div>
       </div>
 
+      {variableStatuses && <OrganismEvolutionPanel observations={digitalObservations} organismNames={organismNames} organismActive={organismActive} statuses={variableStatuses} />}
+      <h4 className="border-t border-slate-200 pt-5 font-bold text-slate-800 dark:border-slate-800 dark:text-slate-100">Cambios del monitor anterior</h4>
       {history.length === 0 ? (
         <div className="text-center py-12 text-slate-400 dark:text-slate-500 text-sm">
           No hay registros de cambios en la base de datos todavía.

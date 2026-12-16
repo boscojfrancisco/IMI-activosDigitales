@@ -2,6 +2,10 @@ export type VariableStatus = 'activa' | 'en_relevamiento';
 export type ScoredVariable = { id: string; dimension: string; points: number };
 export type DatedObservation = { fechaObservacion: string; fuente: string; id: number };
 
+export const nonScoringVariableIds = new Set(['B1', 'B4', 'B6']);
+export const countsForScore = (id: string, status: VariableStatus): boolean =>
+  status === 'activa' && !nonScoringVariableIds.has(id);
+
 export function isNewerObservation(candidate: DatedObservation, previous?: DatedObservation): boolean {
   if (!previous) return true;
   if (candidate.fechaObservacion !== previous.fechaObservacion) return candidate.fechaObservacion > previous.fechaObservacion;
@@ -19,7 +23,7 @@ export function scoreLevels(
   variables: readonly ScoredVariable[],
   statuses: Record<string, VariableStatus>
 ) {
-  const active = variables.filter(variable => statuses[variable.id] === 'activa');
+  const active = variables.filter(variable => countsForScore(variable.id, statuses[variable.id]));
   const maximoActivo = active.reduce((sum, variable) => sum + variable.points, 0);
   const byDimension = (dimension: string) => {
     const dimensionVariables = active.filter(variable => variable.dimension === dimension);

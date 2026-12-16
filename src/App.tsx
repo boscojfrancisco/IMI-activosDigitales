@@ -60,7 +60,7 @@ export default function App() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   
   // UI views and themes
-  const [activeTab, setActiveTab] = useState<'matrix' | 'charts' | 'history' | 'users' | 'index' | 'organismos' | 'madurez'>('index');
+  const [activeTab, setActiveTab] = useState<'matrix' | 'charts' | 'history' | 'users' | 'index'>('index');
   
   // Auth state
   const [token, setToken] = useState<string | null>(null);
@@ -425,30 +425,6 @@ export default function App() {
               <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
 
-            {user && (
-              <>
-                {/* Export JSON Button */}
-                <button
-                  onClick={handleExportDataJson}
-                  className="p-2.5 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition shadow-sm cursor-pointer flex items-center justify-center"
-                  title="Exportar datos a JSON"
-                  aria-label="Exportar datos"
-                >
-                  <ArrowRightCircle className="h-4 w-4 rotate-90 text-blue-500" />
-                </button>
-
-                {/* Export CSV Button */}
-                <button
-                  onClick={handleExportDataCsv}
-                  className="p-2.5 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition shadow-sm cursor-pointer flex items-center justify-center"
-                  title="Exportar datos a Excel / CSV"
-                  aria-label="Exportar Excel"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
-                </button>
-              </>
-            )}
-
             {/* Dark Mode toggle */}
             <button
               onClick={() => setIsDark(!isDark)}
@@ -560,20 +536,6 @@ export default function App() {
                       <BarChart3 className="h-3.5 w-3.5" />
                       Métricas
                     </button>
-                    <button
-                      onClick={() => setActiveTab('organismos')}
-                      className={`relative z-10 flex-1 sm:flex-initial px-4 py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition cursor-pointer ${activeTab === 'organismos' ? 'text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" />
-                      Organismos
-                    </button>
-                    <button
-                      onClick={() => setActiveTab('madurez')}
-                      className={`relative z-10 flex-1 sm:flex-initial px-4 py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition cursor-pointer ${activeTab === 'madurez' ? 'text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
-                    >
-                      <BarChart3 className="h-3.5 w-3.5" />
-                      Madurez
-                    </button>
                     {(user?.tableroAcceso === 'admin' || user?.tableroAcceso === 'editor') && (
                       <button
                         onClick={() => setActiveTab('history')}
@@ -600,20 +562,7 @@ export default function App() {
 
                 </div>
 
-                {(activeTab === 'index' || activeTab === 'matrix' || activeTab === 'charts') && <DigitalIndex organismos={organismos} token={token} role={user?.tableroAcceso} view={activeTab === 'charts' ? 'metrics' : activeTab === 'matrix' ? 'matrix' : 'index'} />}
-
-                {activeTab === 'organismos' && <div className="space-y-5">
-                  <StatsGrid stats={currentStats} filters={filters} setFilters={setFilters} onResetFilters={handleResetFilters}/>
-                  <div className="grid gap-5 xl:grid-cols-[280px_minmax(0,1fr)]">
-                    <FilterSidebar filters={filters} setFilters={setFilters} tiposDisponibles={tiposDisponibles} onReset={handleResetFilters} onExport={handleExportDataCsv} onRefresh={()=>loadData(true)} loading={refreshing} sortBy={sortBy} setSortBy={setSortBy}/>
-                    <div className="min-w-0 space-y-3">
-                      <p className="text-xs font-semibold text-slate-500">{filteredAndSortedList.length} de {organismos.length} organismos</p>
-                      <MatrixTable organismos={filteredAndSortedList} onEdit={(user?.tableroAcceso === 'admin' || user?.tableroAcceso === 'editor') ? setEditingOrg : undefined} comparedOrgIds={comparedOrgIds} onToggleCompare={(id) => setComparedOrgIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : prev.length < 3 ? [...prev, id] : prev)} staleCount={organismos.filter(isStale).length} staleOnly={filters.staleOnly} onToggleStaleFilter={()=>setFilters(prev=>({...prev,staleOnly:!prev.staleOnly}))}/>
-                    </div>
-                  </div>
-                </div>}
-
-                {activeTab === 'madurez' && <DigitalMaturityChart organismos={filteredAndSortedList}/>}
+                {(activeTab === 'index' || activeTab === 'matrix' || activeTab === 'charts') && <DigitalIndex organismos={organismos.filter(org=>org.activo!==false)} token={token} role={user?.tableroAcceso} view={activeTab === 'charts' ? 'metrics' : activeTab === 'matrix' ? 'matrix' : 'index'} />}
 
                 {/* Sub-Views container based on Active Tab */}
                 {(activeTab === 'history' || activeTab === 'users') && <div className="min-h-[400px]">
